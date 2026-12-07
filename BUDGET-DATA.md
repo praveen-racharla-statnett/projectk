@@ -43,7 +43,8 @@ Later this same shape can be loaded from Supabase instead of `budget-data.js`.
 ## Enhanced layout
 
 The current layout now shows:
-- Total budget centered above the chart
+- Total expense centered in the donut, with the period's income below it
+- Background halo behind the donut: green when income covers expenses, red when in deficit
 - Category legend to the left on desktop
 - Sub-category legend to the right on desktop
 - Category + sub-category amount and percentage

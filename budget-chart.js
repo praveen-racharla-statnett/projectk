@@ -167,33 +167,114 @@
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    // TOTAL BUDGET
-    ctx.fillStyle = "#667085";
+    const fontFamily = '"Inter", "Segoe UI", Arial, sans-serif';
 
-    ctx.font =
-      `700 ${titleSize}px "Inter", Arial, sans-serif`;
-
-    ctx.fillText(
-      "TOTAL BUDGET",
-      centerX,
-      centerY - 22
-    );
-
-    // 790 501 kr
-    ctx.fillStyle = "#111111";
-
-    ctx.font =
-      `700 ${amountSize}px "Inter", Arial, sans-serif`;
+    ctx.fillStyle = "#4f46e5";
+    ctx.font = `800 ${titleSize}px ${fontFamily}`;
+    if ("letterSpacing" in ctx) ctx.letterSpacing = compact ? "1.5px" : "2.5px";
 
     ctx.fillText(
-      formatter(total),
+      "TOTAL EXPENSE",
       centerX,
-      centerY + 10
+      centerY - (compact ? 20 : 26)
     );
+
+    if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+
+    ctx.font = `800 ${amountSize}px ${fontFamily}`;
+
+    const amountText = formatter(total);
+    const amountWidth = ctx.measureText(amountText).width;
+    const amountGradient = ctx.createLinearGradient(
+      centerX - amountWidth / 2, 0,
+      centerX + amountWidth / 2, 0
+    );
+    amountGradient.addColorStop(0, "#1e1b4b");
+    amountGradient.addColorStop(0.5, "#4338ca");
+    amountGradient.addColorStop(1, "#7c3aed");
+
+    ctx.save();
+    ctx.shadowColor = "rgba(67, 56, 202, 0.25)";
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = amountGradient;
+    ctx.fillText(amountText, centerX, centerY + 6);
+    ctx.restore();
+
+    const income = chart.$incomeTotal || 0;
+    if (income > 0) {
+      const surplus = income >= total;
+      const incomeSize = compact ? 13 : 17;
+      const incomeText = `INCOME ${formatter(income)}`;
+
+      ctx.font = `700 ${incomeSize}px ${fontFamily}`;
+      if ("letterSpacing" in ctx) ctx.letterSpacing = "0.5px";
+
+      const padX = compact ? 10 : 14;
+      const pillW = ctx.measureText(incomeText).width + padX * 2;
+      const pillH = incomeSize + (compact ? 10 : 14);
+      const pillY = centerY + (compact ? 26 : 34);
+
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(centerX - pillW / 2, pillY, pillW, pillH, pillH / 2);
+      } else {
+        ctx.rect(centerX - pillW / 2, pillY, pillW, pillH);
+      }
+      ctx.fillStyle = surplus ? "rgba(46, 125, 50, 0.12)" : "rgba(198, 40, 40, 0.12)";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = surplus ? "rgba(46, 125, 50, 0.55)" : "rgba(198, 40, 40, 0.55)";
+      ctx.stroke();
+
+      ctx.fillStyle = surplus ? "#1b5e20" : "#b71c1c";
+      ctx.fillText(incomeText, centerX, pillY + pillH / 2 + 1);
+    }
 
     ctx.restore();
   }
 };
+
+  // Soft halo behind the donut: green when income covers expenses, red otherwise.
+  const incomeBackgroundPlugin = {
+    id: "incomeBackground",
+
+    beforeDatasetsDraw(chart) {
+      const income = chart.$incomeTotal || 0;
+      const expense = chart.$expenseTotal || 0;
+      const meta = chart.getDatasetMeta(1);
+
+      if (income <= 0 || !meta?.data?.length) return;
+
+      const { x, y, outerRadius } = meta.data[0].getProps(
+        ["x", "y", "outerRadius"],
+        true
+      );
+
+      const surplus = income >= expense;
+      const rgb = surplus ? "76, 175, 80" : "229, 57, 53";
+      const haloRadius = outerRadius + (chart.width < 700 ? 10 : 16);
+
+      const { ctx } = chart;
+      ctx.save();
+
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, haloRadius);
+      gradient.addColorStop(0, `rgba(${rgb}, 0.10)`);
+      gradient.addColorStop(0.85, `rgba(${rgb}, 0.22)`);
+      gradient.addColorStop(1, `rgba(${rgb}, 0.32)`);
+
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, haloRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = `rgba(${rgb}, 0.6)`;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  };
 
   const innerRingLabelsPlugin = {
     id: "innerRingLabels",
@@ -431,6 +512,16 @@
       );
     });
 
+    // Running balance (cumulative income − expenses); null for months without data
+    let runningBalance = 0;
+    const fundsRemaining = months.map((month, index) => {
+      const income = monthlyIncome[index];
+      const expenses = monthlyExpenses[index];
+      if (income === 0 && expenses === 0) return null;
+      runningBalance += income - expenses;
+      return runningBalance;
+    });
+
     const surplusMonthNames = [];
     const deficitMonthNames = [];
 
@@ -546,8 +637,120 @@
       incomeExpenseChart.destroy();
     }
 
+    const compactKr = new Intl.NumberFormat("nb-NO", {
+      notation: "compact",
+      maximumFractionDigits: 1
+    });
+
+    const netMarkersPlugin = {
+      id: "netMarkers",
+
+      afterDatasetsDraw(chart) {
+        const incomeMeta = chart.getDatasetMeta(0);
+        const expenseMeta = chart.getDatasetMeta(1);
+        const showNet = chart.isDatasetVisible(0) && chart.isDatasetVisible(1);
+
+        const { ctx } = chart;
+        const compact = chart.width < 700;
+        const fontSize = compact ? 9 : 11;
+
+        ctx.save();
+        ctx.font = `700 ${fontSize}px "Inter", "Segoe UI", Arial, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        months.forEach((month, index) => {
+          if (!showNet) return;
+
+          const income = monthlyIncome[index];
+          const expenses = monthlyExpenses[index];
+          if (income === 0 && expenses === 0) return;
+
+          const incomePoint = incomeMeta.data[index];
+          const expensePoint = expenseMeta.data[index];
+          if (!incomePoint || !expensePoint) return;
+
+          const diff = income - expenses;
+          const surplus = diff >= 0;
+          const color = surplus ? "#2e7d32" : "#c62828";
+          const x = incomePoint.x;
+          const topY = Math.min(incomePoint.y, expensePoint.y);
+          const bottomY = Math.max(incomePoint.y, expensePoint.y);
+
+          // Dashed connector showing the gap between income and expenses
+          ctx.setLineDash([3, 3]);
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(x, topY);
+          ctx.lineTo(x, bottomY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const text = `${surplus ? "\u25B2 +" : "\u25BC \u2212"}${compactKr.format(Math.abs(diff))}`;
+          const padX = 6;
+          const pillW = ctx.measureText(text).width + padX * 2;
+          const pillH = fontSize + 8;
+          const pillX = Math.min(
+            Math.max(x - pillW / 2, chart.chartArea.left),
+            chart.chartArea.right - pillW
+          );
+          const pillY = Math.max(topY - pillH - 10, chart.chartArea.top - pillH);
+
+          ctx.beginPath();
+          if (ctx.roundRect) {
+            ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+          } else {
+            ctx.rect(pillX, pillY, pillW, pillH);
+          }
+          ctx.fillStyle = surplus ? "#e8f5e9" : "#ffebee";
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = color;
+          ctx.stroke();
+
+          ctx.fillStyle = color;
+          ctx.fillText(text, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+        });
+
+        const fundsMeta = chart.getDatasetMeta(2);
+        if (fundsMeta && chart.isDatasetVisible(2)) {
+          ctx.font = `700 ${compact ? 9 : 11}px "Inter", "Segoe UI", Arial, sans-serif`;
+          ctx.fillStyle = "#4338ca";
+
+          fundsRemaining.forEach((value, index) => {
+            const point = fundsMeta.data[index];
+            if (value === null || !point) return;
+
+            const label = compactKr.format(value);
+            const labelY = Math.min(point.y + (compact ? 13 : 16), chart.chartArea.bottom - 8);
+            const w = ctx.measureText(label).width + 8;
+            const h = (compact ? 9 : 11) + 6;
+
+            ctx.beginPath();
+            if (ctx.roundRect) {
+              ctx.roundRect(point.x - w / 2, labelY - h / 2, w, h, 4);
+            } else {
+              ctx.rect(point.x - w / 2, labelY - h / 2, w, h);
+            }
+            ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = "rgba(99, 102, 241, 0.5)";
+            ctx.stroke();
+
+            ctx.fillStyle = "#4338ca";
+            ctx.fillText(label, point.x, labelY + 0.5);
+          });
+        }
+
+        ctx.restore();
+      }
+    };
+
     incomeExpenseChart = new Chart(trendCanvas, {
       type: "line",
+      plugins: [netMarkersPlugin],
 
       data: {
         labels: months,
@@ -577,6 +780,20 @@
               borderWidth: 3,
               pointRadius: 4,
               pointHoverRadius: 6,
+              fill: false
+            },
+            {
+              label: "Funds remaining",
+              data: fundsRemaining,
+              borderColor: "#6366f1",
+              backgroundColor: "#6366f1",
+              borderDash: [6, 4],
+              tension: 0.3,
+              borderWidth: 2.5,
+              pointRadius: 3,
+              pointHoverRadius: 6,
+              pointStyle: "rectRot",
+              spanGaps: true,
               fill: false
             }
           ]
@@ -633,7 +850,7 @@
 
           y: {
             beginAtZero: true,
-
+            grace: "15%",
             ticks: {
               callback(value) {
                 return kr.format(value);
@@ -878,7 +1095,7 @@
 
     chart = new Chart(canvas, {
       type: "doughnut",
-      plugins: [innerRingLabelsPlugin, outerRingCalloutsPlugin, centerTotalPlugin],
+      plugins: [incomeBackgroundPlugin, innerRingLabelsPlugin, outerRingCalloutsPlugin, centerTotalPlugin],
 
       data: {
         labels: categories.map(item => item.name),
@@ -938,6 +1155,7 @@
     chart.$expenseTotal = expenseTotal;
     chart.$parentColors = parentColors;
     chart.$budgetTotal = expenseTotal;
+    chart.$incomeTotal = Number(data.income || 0);
     chart.$currencyFormatter = amount => kr.format(amount);
     chart.update();
   }
